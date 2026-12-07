@@ -7,7 +7,7 @@
 <style>
   html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
   canvas{width:100%;height:100%;object-fit:cover;display:block}
-  video{display:none}
+  video{position:fixed;top:0;left:0;width:2px;height:2px;opacity:0;pointer-events:none}
   #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#000;text-align:center;padding:24px}
   #start button{font-size:18px;padding:14px 28px;border:0;border-radius:999px;background:#fff;color:#000}
   #hint{position:fixed;left:0;right:0;bottom:max(12px,env(safe-area-inset-bottom));text-align:center;font-size:13px;opacity:.8;text-shadow:0 1px 3px #000}
@@ -84,19 +84,31 @@ function fxLasers(){
 // ---------- loop ----------
 const hands = new Hands({locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`});
 hands.setOptions({maxNumHands:4, minDetectionConfidence:.6, minTrackingConfidence:.5});
+let seen = [];
 hands.onResults(res => {
-  c.width = v.videoWidth; c.height = v.videoHeight;
-  ctx.save(); ctx.scale(-1,1); ctx.drawImage(v, -c.width, 0, c.width, c.height); ctx.restore();
   const now = performance.now();
-  for (const n of detect(res.multiHandLandmarks || [])) last[n] = now;
-  const on = k => now - last[k] < HOLD;
-  if (on('rain')) fxRain();
-  if (on('lasers')) fxLasers();
-  fxHearts(on('hearts'));
-  fxFireworks(on('fireworks'));
+  seen = res.multiHandLandmarks || [];
+  for (const n of detect(seen)) last[n] = now;
 });
 
-async function loop(){ if (v.readyState >= 2) await hands.send({image:v}); requestAnimationFrame(loop); }
+function render(){
+  if (v.videoWidth){
+    if (c.width !== v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; }
+    ctx.save(); ctx.scale(-1,1); ctx.drawImage(v, -c.width, 0, c.width, c.height); ctx.restore();
+    const now = performance.now();
+    const on = k => now - last[k] < HOLD;
+    if (on('rain')) fxRain();
+    if (on('lasers')) fxLasers();
+    fxHearts(on('hearts'));
+    fxFireworks(on('fireworks'));
+  }
+  requestAnimationFrame(render);
+}
+
+async function detectLoop(){
+  try { if (v.readyState >= 2) await hands.send({image:v}); } catch(e) { console.error(e); }
+  setTimeout(detectLoop, 33);
+}
 
 document.getElementById('go').onclick = async () => {
   const msg = document.getElementById('msg');
@@ -108,7 +120,7 @@ document.getElementById('go').onclick = async () => {
     await hands.initialize();
     document.getElementById('start').remove();
     document.getElementById('hint').textContent = 'Coba bikin gestur 🫶 👎 👍👍 🤘🤘';
-    loop();
+    render(); detectLoop();
   } catch (e) { msg.textContent = 'Gagal: ' + e.message + ' (pastikan dibuka lewat https dan kamera diizinkan)'; }
 };
 </script>
