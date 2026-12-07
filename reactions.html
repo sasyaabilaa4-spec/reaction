@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reactions</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+  canvas{width:100%;height:100%;object-fit:cover;display:block}
+  video{display:none}
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#000;text-align:center;padding:24px}
+  #start button{font-size:18px;padding:14px 28px;border:0;border-radius:999px;background:#fff;color:#000}
+  #hint{position:fixed;left:0;right:0;bottom:max(12px,env(safe-area-inset-bottom));text-align:center;font-size:13px;opacity:.8;text-shadow:0 1px 3px #000}
+</style>
+</head>
+<body>
+<div id="start">
+  <h2>Reactions ala iPhone</h2>
+  <div>Hati 🫶 hujan hati<br>Jempol ke bawah 👎 hujan<br>Dua jempol ke atas 👍👍 kembang api<br>Dua tangan rock 🤘🤘 laser</div>
+  <button id="go">Mulai kamera</button>
+  <div id="msg" style="font-size:13px;opacity:.7"></div>
+</div>
+<canvas id="c"></canvas>
+<video id="v" playsinline muted></video>
+<div id="hint"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+<script>
+const v = document.getElementById('v'), c = document.getElementById('c'), ctx = c.getContext('2d');
+const HOLD = 1200;
+const last = {hearts:0, rain:0, fireworks:0, lasers:0};
+let hearts = [], sparks = [];
+
+// ---------- gestur ----------
+const d = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+const up = h => [[8,6],[12,10],[16,14],[20,18]].map(([t,p]) => h[t].y < h[p].y);
+const folded = h => !up(h).some(Boolean);
+const thumbUp = h => folded(h) && h[4].y < h[5].y - 0.05;
+const thumbDown = h => folded(h) && h[4].y > h[0].y + 0.04;
+const rock = h => { const [i,m,r,p] = up(h); return i && p && !m && !r; };
+const heart = (a,b) => d(a[4],b[4]) < 0.09 && d(a[8],b[8]) < 0.09;
+
+function detect(hs){
+  const f = new Set();
+  if (hs.some(thumbDown)) f.add('rain');
+  if (hs.filter(thumbUp).length >= 2) f.add('fireworks');
+  if (hs.filter(rock).length >= 2) f.add('lasers');
+  for (let i=0;i<hs.length;i++) for (let j=i+1;j<hs.length;j++) if (heart(hs[i],hs[j])) f.add('hearts');
+  return f;
+}
+
+// ---------- efek ----------
+const rnd = (a,b) => a + Math.random()*(b-a);
+
+function fxHearts(on){
+  if (on) for (let i=0;i<3;i++) hearts.push({x:rnd(0,c.width), y:c.height+30, vy:rnd(3,8), s:rnd(24,64), dx:rnd(-1,1)});
+  hearts = hearts.filter(p => p.y > -60);
+  ctx.textAlign = 'center';
+  for (const p of hearts){ p.y -= p.vy; p.x += p.dx; ctx.font = p.s+'px serif'; ctx.fillText('❤️', p.x, p.y); }
+}
+function fxRain(){
+  ctx.fillStyle = 'rgba(70,80,90,.35)'; ctx.fillRect(0,0,c.width,c.height);
+  ctx.strokeStyle = 'rgba(230,230,230,.8)'; ctx.lineWidth = 1.5; ctx.beginPath();
+  for (let i=0;i<150;i++){ const x=rnd(0,c.width), y=rnd(0,c.height); ctx.moveTo(x,y); ctx.lineTo(x-4,y+24); }
+  ctx.stroke();
+}
+function fxFireworks(on){
+  if (on && Math.random() < .15){
+    const cx = rnd(c.width*.1,c.width*.9), cy = rnd(c.height*.1,c.height*.5), hue = rnd(0,360);
+    for (let i=0;i<60;i++){ const a=rnd(0,Math.PI*2), s=rnd(1,7);
+      sparks.push({x:cx,y:cy,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,hue}); }
+  }
+  sparks = sparks.filter(p => p.life > 0);
+  for (const p of sparks){ p.x+=p.vx; p.y+=p.vy; p.vy+=.12; p.life-=.02;
+    ctx.fillStyle = `hsla(${p.hue},100%,60%,${p.life})`; ctx.beginPath(); ctx.arc(p.x,p.y,3,0,7); ctx.fill(); }
+}
+function fxLasers(){
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = 3;
+  for (let i=0;i<14;i++){ ctx.strokeStyle = `hsl(${rnd(0,360)},100%,55%)`;
+    ctx.beginPath(); ctx.moveTo(rnd(0,c.width),0); ctx.lineTo(rnd(0,c.width),c.height); ctx.stroke(); }
+  ctx.restore();
+}
+
+// ---------- loop ----------
+const hands = new Hands({locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`});
+hands.setOptions({maxNumHands:4, minDetectionConfidence:.6, minTrackingConfidence:.5});
+hands.onResults(res => {
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  ctx.save(); ctx.scale(-1,1); ctx.drawImage(v, -c.width, 0, c.width, c.height); ctx.restore();
+  const now = performance.now();
+  for (const n of detect(res.multiHandLandmarks || [])) last[n] = now;
+  const on = k => now - last[k] < HOLD;
+  if (on('rain')) fxRain();
+  if (on('lasers')) fxLasers();
+  fxHearts(on('hearts'));
+  fxFireworks(on('fireworks'));
+});
+
+async function loop(){ if (v.readyState >= 2) await hands.send({image:v}); requestAnimationFrame(loop); }
+
+document.getElementById('go').onclick = async () => {
+  const msg = document.getElementById('msg');
+  try {
+    msg.textContent = 'Menyalakan kamera...';
+    v.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user', width:{ideal:720}, height:{ideal:1280}}, audio:false});
+    await v.play();
+    msg.textContent = 'Memuat model tangan...';
+    await hands.initialize();
+    document.getElementById('start').remove();
+    document.getElementById('hint').textContent = 'Coba bikin gestur 🫶 👎 👍👍 🤘🤘';
+    loop();
+  } catch (e) { msg.textContent = 'Gagal: ' + e.message + ' (pastikan dibuka lewat https dan kamera diizinkan)'; }
+};
+</script>
+</body>
+</html>
